@@ -1,0 +1,11 @@
+{
+    "packages": [
+        { "name": "laravel/framework", "version": "v12.10.0" },
+        { "name": "livewire/livewire", "version": "v3.6.2" },
+        { "name": "phpunit/phpunit", "version": "11.5.3" },
+        { "name": "acme/both", "version": "2.0" },
+        { "name": "symfony/console", "version": "v7.2.1" }
+    ],
+    "dev": true,
+    "dev-package-names": ["phpunit/phpunit"]
+}
