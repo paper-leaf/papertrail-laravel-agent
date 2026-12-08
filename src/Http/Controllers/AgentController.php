@@ -4,11 +4,25 @@ namespace PaperLeaf\PaperTrailAgent\Http\Controllers;
 
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Str;
-
-use PaperLeaf\PaperTrailAgent\Models\ComposerPackage;
+use PaperLeaf\PaperTrailAgent\Services\PackagesService;
 
 class AgentController
 {
+    public const AGENT_NAME = 'papertrail-laravel';
+
+    /**
+     * Packages reported in the overview when installed.
+     */
+    public const FRAMEWORKS = [
+        'filament/filament',
+        'livewire/livewire',
+        'statamic/cms',
+    ];
+
+    public function __construct(private PackagesService $packages)
+    {
+    }
+
     /**
      * Allow the connection to be tested
      */
@@ -16,7 +30,7 @@ class AgentController
     {
         return response()->json([
             'status' => 'ok',
-            'agent' => 'papertrail-laravel',
+            'agent' => self::AGENT_NAME,
         ]);
     }
 
@@ -25,65 +39,52 @@ class AgentController
      */
     public function overview(): JsonResponse
     {
-        $frameworks = [];
-        $framework_options = [
-            'filament/filament',
-            'livewire/livewire',
-            'statamic/cms',
-        ];
-        foreach($framework_options as $framework) {
-            $package = ComposerPackage::firstWhere('name', $framework);
-            if(!isset($package)) { continue; }
+        $installed = $this->packages->packages()->keyBy('name');
 
-            $frameworks[] = [
-                'name' => $framework,
-                'version' => $package->version,
-            ];
-        }
+        $frameworks = collect(self::FRAMEWORKS)
+            ->filter(fn (string $name) => $installed->has($name))
+            ->map(fn (string $name) => [
+                'name' => $name,
+                'version' => $installed[$name]['version'],
+            ])
+            ->values()
+            ->all();
 
-        $response = [
-            'agent' => 'papertrail-laravel',
+        return response()->json([
+            'agent' => self::AGENT_NAME,
             'site' => [
                 'name' => config('app.name'),
                 'type' => 'laravel',
             ],
             'runtime' => [
                 'php' => [
-                    'version' => Str::start(phpversion(), 'v')
+                    'version' => Str::start(PHP_VERSION, 'v'),
                 ],
             ],
             'platform' => [
                 'name' => 'laravel/framework',
-                'version' => optional(ComposerPackage::firstWhere('name', 'laravel/framework'))->version,
+                'version' => $installed->get('laravel/framework')['version'] ?? null,
             ],
             'frameworks' => $frameworks,
-        ];
-        
-        return response()->json($response); 
+        ]);
     }
 
     /**
-     * Send a list of all installed dependencies (packages)
+     * Send a list of all directly required dependencies (packages).
+     * Package-to-package dependencies are skipped for now.
      */
     public function dependencies(): JsonResponse
     {
-        // Get all packages that are user installed. Skip package to package dependencies for now.
-        $packages = ComposerPackage::whereIn('install_type', ['require', 'require_dev'])->get();
-        
-        // Format the response
-        $formatted_packages = [];
-        foreach($packages as $package) {
-            $formatted_packages[] = [
-                'name' => $package->name,
-                'version' => $package->version,
-            ];
-        }
+        $packages = $this->packages->directPackages()
+            ->map(fn (array $package) => [
+                'name' => $package['name'],
+                'version' => $package['version'],
+            ])
+            ->all();
 
-        $response = [
+        return response()->json([
             'type' => 'composer-packages',
-            'packages' => $formatted_packages,
-        ];
-
-        return response()->json($response); 
+            'packages' => $packages,
+        ]);
     }
 }

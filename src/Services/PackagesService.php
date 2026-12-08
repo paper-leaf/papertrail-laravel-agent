@@ -2,204 +2,109 @@
 
 namespace PaperLeaf\PaperTrailAgent\Services;
 
-use Illuminate\Support\Facades\Process;
-use Illuminate\Support\Facades\Artisan;
-use Illuminate\Support\Str;
-use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\File;
-use Composer\InstalledVersions;
+use Illuminate\Support\Collection;
 
+/**
+ * Reads the host application's Composer metadata.
+ *
+ * Package data comes from vendor/composer/installed.json; whether a package
+ * was required directly (and as a dev dependency or not) comes from the
+ * application's own composer.json.
+ */
 class PackagesService
 {
-    /**
-     * Get the version of a specific package installed via Composer
-     * 
-     * @param string $package_name
-     * @return string
-     */
-    public function composerVersion($package_name)
+    public const REQUIRE = 'require';
+    public const REQUIRE_DEV = 'require-dev';
+    public const DEPENDENCY = 'dependency';
+
+    private string $basePath;
+
+    public function __construct(?string $basePath = null)
     {
-        return $this->checkPackage($package_name)['version'];
+        $this->basePath = rtrim($basePath ?? base_path(), '/');
     }
 
     /**
-     * Check if a composer package is even installed
-     * 
-     * @param string $package_name
-     * @return bool
+     * Every installed package, as name / version / install_type.
+     *
+     * install_type is require, require-dev, or dependency (installed only
+     * because another package needs it).
+     *
+     * @return Collection<int, array{name: string, version: ?string, install_type: string}>
      */
-    public function composerInstalled($package_name)
+    public function packages(): Collection
     {
-        return $this->checkPackage($package_name)['installed'];
+        $requirements = $this->rootRequirements();
+
+        return $this->installedPackages()
+            ->filter(fn ($package) => is_array($package) && isset($package['name']))
+            ->map(fn (array $package) => [
+                'name' => $package['name'],
+                'version' => isset($package['version']) ? (string) $package['version'] : null,
+                'install_type' => $requirements->get($package['name'], self::DEPENDENCY),
+            ])
+            ->values();
     }
 
     /**
-     * Run an Artisan command
-     * 
-     * @param string $command
-     * @param bool (optional) $return_output
-     * @return string
+     * Packages the application requires directly, in require or require-dev.
      */
-    public function runArtisan($command, $return_output = false)
+    public function directPackages(): Collection
     {
-        $exit_code = Artisan::call($command);
-
-        if($return_output) {
-            $output = Artisan::output();
-            return $output;
-        }
+        return $this->packages()
+            ->whereIn('install_type', [self::REQUIRE, self::REQUIRE_DEV])
+            ->values();
     }
 
     /**
-     * Check a composer package
-     * 
-     * @param string $package_name
-     * @return array
+     * A single installed package by name, or null if it isn't installed.
      */
-    public function checkPackage($package_name)
+    public function find(string $name): ?array
     {
-        // Check if the package is installed anywhere in the project
-        if (InstalledVersions::isInstalled($package_name)) {
-            return [
-                'installed' => true,
-                'version' => InstalledVersions::getPrettyVersion($package_name),
-            ];
-        }
-
-        return [
-            'installed' => false,
-            'version' => null,
-        ];
+        return $this->packages()->firstWhere('name', $name);
     }
 
     /**
-     * Get the description of a composer package
-     * 
-     * @param string $package_name
-     * @return string
+     * Raw package entries from vendor/composer/installed.json.
+     *
+     * Composer 2 nests them under "packages"; Composer 1 used a bare list.
      */
-    public function composerDescription($package_name)
+    public function installedPackages(): Collection
     {
-        // Search for the package that was provided
-        $package = $this->installedPackages()->firstWhere('name', $package_name);
-        if (!isset($package) && !isset($package->description)) {
-            return '';
+        $data = $this->readJson($this->basePath . '/vendor/composer/installed.json');
+
+        if (isset($data['packages']) && is_array($data['packages'])) {
+            return collect($data['packages']);
         }
 
-        // Return the description!
-        return $package->description;
+        return array_is_list($data) ? collect($data) : collect();
     }
 
     /**
-     * Get the list of all Composer packages that are installed
-     * 
-     * @return Collection
+     * The application's direct requirements: package name => require|require-dev.
+     *
+     * A package listed in both is reported as require.
+     *
+     * @return Collection<string, string>
      */
-    public function installedPackages()
+    public function rootRequirements(): Collection
     {
-        $installed_path = base_path('/vendor/composer/installed.json');
-        if(!File::exists($installed_path)) {
-            return collect([]);
-        }
+        $composer = $this->readJson($this->basePath . '/composer.json');
 
-        $packages = optional(json_decode(file_get_contents($installed_path)))->packages;
-        if (!isset($packages)) {
-            return collect([]);
-        }
+        $require = array_fill_keys(array_keys((array) ($composer['require'] ?? [])), self::REQUIRE);
+        $requireDev = array_fill_keys(array_keys((array) ($composer['require-dev'] ?? [])), self::REQUIRE_DEV);
 
-        return collect($packages);
+        return collect(array_merge($requireDev, $require));
     }
 
-    /**
-     * Get the list of packages that were user installed 
-     * 
-     * @return Collection
-     */
-    public function userInstalledPackages()
+    private function readJson(string $path): array
     {
-        $composer_path = base_path('composer.json');
-        if(!File::exists($composer_path)) {
-            return collect([]);
+        if (! is_file($path) || ! is_readable($path)) {
+            return [];
         }
 
-        $composer_data = collect(json_decode(file_get_contents($composer_path)));
+        $data = json_decode((string) file_get_contents($path), true);
 
-        $require = collect($composer_data->get('require', []))
-                    ->mapWithKeys(function($version, $package_name) {
-                        return [$package_name => 'require'];
-                    });
-
-        $require_dev = collect($composer_data->get('require-dev', []))
-                        ->mapWithKeys(function($version, $package_name) {
-                            return [$package_name => 'require-dev'];
-                        });
-
-        $installed = $require_dev->merge($require);
-        return $installed;
-    }
-
-    /*********************************************
-     * PACKAGE STATUSES
-     *********************************************/
-
-    /**
-     * Check if a package is installed
-     * 
-     * @param string $package_name
-     * @return bool
-     */
-    public function isInstalled($package_type, $package_name) {
-        switch($package_type) {
-            case 'composer': 
-                return $this->composerInstalled($package_name);
-                break; 
-
-            default: 
-                return false;
-                break;
-        }        
-    }
-
-    /*********************************************
-     * SPECIFIC PACKAGE CHECKS
-     *********************************************/
-
-    /**
-     * Get the current status of Horizon
-     * 
-     * @return string
-     */
-    public function horizonStatus()
-    {
-        try {
-            $output = $this->runArtisan('horizon:status', true);
-    
-            if(Str::contains($output, 'INFO')) {
-                return 'Active';
-            }
-        }
-        catch(\Exception $e) {
-            Log::error($e->getMessage());
-        }
-            
-        return 'Inactive';
-    }
-
-    /**
-     * Get the current status of a package that's controlled via the .env
-     * .e.g. Laravel Debug Bar
-     * 
-     * @param string $env_key
-     * @return string
-     */
-    public function envStatus($env_key)
-    {
-        $value = env($env_key, false);
-        if($value) {
-            return 'Active';
-        }
-
-        return 'Inactive';
+        return is_array($data) ? $data : [];
     }
 }
