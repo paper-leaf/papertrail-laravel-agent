@@ -4,7 +4,7 @@ Connects a Laravel (or Lumen) application to PaperTrail. It exposes a small, tok
 
 ## Requirements
 
-- PHP 8.2+
+- PHP 8.2+ (tested up to 8.6; PHP 8.6 needs Laravel 13)
 - Laravel 10–13. Lumen 10–11 is intended to work but isn't covered by the test suite.
 
 ## Installation

@@ -26,6 +26,15 @@ jobs:
           # Laravel 13 requires PHP 8.3+
           - laravel: '13'
             php: '8.2'
+          # On PHP 8.6, Laravel 10-12 themselves raise deprecations (spl_object_hash,
+          # SessionHandlerInterface::create_sid), which fail requests under test.
+          # Laravel 13 is clean. Re-add 12 if Laravel ships an 8.6 fix for it.
+          - laravel: '10'
+            php: '8.6'
+          - laravel: '11'
+            php: '8.6'
+          - laravel: '12'
+            php: '8.6'
 
     name: PHP ${{ matrix.php }} / Laravel ${{ matrix.laravel }}
 
