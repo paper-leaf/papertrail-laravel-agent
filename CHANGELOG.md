@@ -2,7 +2,7 @@
 
 All notable changes to this package are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 1.4.0 - 2026-12-14
 
 ### Fixed
 - `/dependencies` now includes `require-dev` packages. A `require_dev`/`require-dev` mismatch had been silently dropping them.
